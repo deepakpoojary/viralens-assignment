@@ -1,221 +1,119 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { AuthScreen } from "../components/AuthScreen";
+import { Brand } from "../components/Brand";
+import { ChatView } from "../components/ChatView";
+import { DocumentsView } from "../components/DocumentsView";
+import { ApiError, apiRequest, type DocumentRow } from "../lib/api";
 
-type Citation = {
-  number: number; documentTitle: string; originalName: string; page: number; excerpt: string;
-};
-type Message = { id?: string; role: "user" | "assistant"; content: string; citations?: Citation[] };
-type DocumentRow = { id: string; title: string; original_name: string; size_bytes: number; version: number; created_at: string };
+const TOKEN_KEY = "viralens_token";
+const EMAIL_KEY = "viralens_email";
+
+type CallOptions = { method?: string; json?: unknown; body?: BodyInit };
 
 export default function Home() {
+  const [ready, setReady] = useState(false);
   const [token, setToken] = useState("");
   const [email, setEmail] = useState("");
-  const [authMode, setAuthMode] = useState<"login" | "signup">("login");
-  const [authPassword, setAuthPassword] = useState("");
-  const [authError, setAuthError] = useState("");
-  const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState<"chat" | "documents">("chat");
   const [documents, setDocuments] = useState<DocumentRow[]>([]);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [question, setQuestion] = useState("");
-  const [asking, setAsking] = useState(false);
-  const [lastCitations, setLastCitations] = useState<Citation[]>([]);
-  const [dragging, setDragging] = useState(false);
-  const fileInput = useRef<HTMLInputElement>(null);
+  const [documentsLoading, setDocumentsLoading] = useState(false);
+  const [historyKey, setHistoryKey] = useState(0);
 
   useEffect(() => {
-    setToken(localStorage.getItem("viralens_token") || "");
+    setToken(localStorage.getItem(TOKEN_KEY) || "");
+    setEmail(localStorage.getItem(EMAIL_KEY) || "");
+    setReady(true);
   }, []);
 
+  const signOut = useCallback(() => {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(EMAIL_KEY);
+    // Clear everything held in memory so the next person on this browser never sees it.
+    setToken("");
+    setEmail("");
+    setDocuments([]);
+    setTab("chat");
+  }, []);
+
+  const call = useCallback(async <T,>(path: string, options: CallOptions = {}): Promise<T> => {
+    try {
+      return await apiRequest<T>(path, token, options);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) signOut();
+      throw err;
+    }
+  }, [token, signOut]);
+
+  const refreshDocuments = useCallback(async () => {
+    setDocumentsLoading(true);
+    try {
+      setDocuments((await call<{ documents: DocumentRow[] }>("/documents")).documents);
+    } catch {
+      // A failed refresh keeps the last known list; auth failures already signed the user out.
+    } finally {
+      setDocumentsLoading(false);
+    }
+  }, [call]);
+
   useEffect(() => {
-    if (!token) return;
-    refreshDocuments();
-    refreshHistory();
-  }, [token]);
+    if (token) refreshDocuments();
+  }, [token, refreshDocuments]);
 
-  async function api(path: string, options: RequestInit = {}) {
-    const response = await fetch(`/api${path}`, {
-      ...options,
-      headers: { "Content-Type": "application/json", ...(options.headers || {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) }
-    });
-    if (response.status === 401) {
-      localStorage.removeItem("viralens_token");
-      setToken("");
-    }
-    return response;
-  }
-
-  async function refreshDocuments() {
-    const response = await api("/documents");
-    if (response.ok) setDocuments((await response.json()).documents);
-  }
-
-  async function refreshHistory() {
-    const response = await api("/chat/history");
-    if (response.ok) {
-      const rows = (await response.json()).messages as Message[];
-      setMessages(rows);
-      const assistant = [...rows].reverse().find((row) => row.role === "assistant");
-      setLastCitations(assistant?.citations || []);
-    }
-  }
-
-  async function handleAuth(event: FormEvent) {
-    event.preventDefault();
-    setLoading(true);
-    setAuthError("");
-    const response = await fetch(`/api/auth/${authMode}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password: authPassword })
-    });
-    const data = await response.json();
-    if (!response.ok) setAuthError(data.error || "Could not authenticate.");
-    else {
-      localStorage.setItem("viralens_token", data.token);
-      setToken(data.token);
-    }
-    setLoading(false);
-  }
-
-  async function ask(event: FormEvent) {
-    event.preventDefault();
-    const text = question.trim();
-    if (!text || asking) return;
-    setQuestion("");
-    setAsking(true);
-    setMessages((current) => [...current, { role: "user", content: text }]);
-    const response = await api("/chat", { method: "POST", body: JSON.stringify({ question: text }) });
-    const data = await response.json();
-    if (response.ok) {
-      setMessages((current) => [...current, { role: "assistant", content: data.answer, citations: data.citations }]);
-      setLastCitations(data.citations || []);
-    } else {
-      setMessages((current) => [...current, { role: "assistant", content: data.error || "The request failed." }]);
-    }
-    setAsking(false);
-  }
-
-  async function uploadFiles(files: FileList | null) {
-    if (!files?.length) return;
-    setLoading(true);
-    for (const file of Array.from(files)) {
-      const form = new FormData();
-      form.append("file", file);
-      const response = await fetch("/api/documents/upload", {
-        method: "POST",
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        body: form
-      });
-      if (!response.ok) {
-        const data = await response.json();
-        setAuthError(data.error || "Upload failed.");
-      }
-    }
+  const onDocumentsChanged = useCallback(async () => {
     await refreshDocuments();
-    setLoading(false);
-  }
+    setHistoryKey((key) => key + 1); // deletes remove chat turns, and replaced versions mark citations
+  }, [refreshDocuments]);
 
-  async function deleteDocument(id: string) {
-    await api(`/documents/${id}`, { method: "DELETE", headers: { "Content-Type": "application/json" } });
-    await refreshDocuments();
-  }
+  if (!ready) return null;
 
   if (!token) {
     return (
-      <main className="auth-shell">
-        <section className="auth-panel">
-          <div className="auth-card">
-            <div className="brand"><div className="brand-mark">V</div><span>ViraLens</span></div>
-            <h1>{authMode === "login" ? "Welcome back" : "Create your account"}</h1>
-            <p>{authMode === "login" ? "Sign in to chat with your documents." : "Start a private workspace for your documents."}</p>
-            {authError && <div className="error">{authError}</div>}
-            <form onSubmit={handleAuth}>
-              <div className="field"><label>Email</label><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@company.com" required /></div>
-              <div className="field"><label>Password</label><input type="password" value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} placeholder="At least 8 characters" required /></div>
-              <button className="primary" disabled={loading}>{loading ? "Please wait..." : authMode === "login" ? "Sign in" : "Create account"}</button>
-            </form>
-            <div className="auth-switch">
-              {authMode === "login" ? "New here?" : "Already have an account?"}{" "}
-              <button onClick={() => { setAuthMode(authMode === "login" ? "signup" : "login"); setAuthError(""); }}>
-                {authMode === "login" ? "Create account" : "Sign in"}
-              </button>
-            </div>
-          </div>
-        </section>
-        <section className="auth-art" aria-hidden="true">
-          <div className="doc-stack">
-            <div className="doc one"><div className="doc-line blue" /><div className="doc-line" /><div className="doc-line" /><div className="doc-line short" /><div className="doc-line" /><div className="doc-line" /></div>
-            <div className="doc two"><div className="doc-line" /><div className="doc-line short" /><div className="doc-line" /><div className="doc-line blue" /><div className="doc-line" /></div>
-            <div className="chat-bubble">The renewal clause requires 90 days notice before termination.</div>
-          </div>
-        </section>
-      </main>
+      <AuthScreen onAuthenticated={(newToken, newEmail) => {
+        localStorage.setItem(TOKEN_KEY, newToken);
+        localStorage.setItem(EMAIL_KEY, newEmail);
+        setEmail(newEmail);
+        setToken(newToken);
+      }} />
     );
   }
 
   return (
-    <main className="app-shell">
-      <aside className="sidebar">
-        <div className="brand"><div className="brand-mark">V</div><span>ViraLens</span></div>
-        <button className={`nav-button ${tab === "chat" ? "active" : ""}`} onClick={() => setTab("chat")}><b>◎</b><span>Chat</span></button>
-        <button className={`nav-button ${tab === "documents" ? "active" : ""}`} onClick={() => setTab("documents")}><b>▤</b><span>Documents</span></button>
-        <div className="sidebar-spacer" />
-        <div className="user-row">
-          <div className="avatar">{email ? email[0].toUpperCase() : "U"}</div>
-          <div className="user-email">{email || "Your workspace"}</div>
-          <button className="logout" title="Sign out" onClick={() => { localStorage.removeItem("viralens_token"); setToken(""); }}>↪</button>
+    <main className="grid min-h-screen grid-cols-[72px_1fr] bg-white md:grid-cols-[238px_1fr]">
+      <aside className="flex flex-col border-r border-line px-2.5 py-4 md:px-4 md:py-[22px]">
+        <div className="flex justify-center px-0 pt-0.5 pb-6 md:justify-start md:px-2"><Brand compact /></div>
+        <NavButton active={tab === "chat"} icon="◎" label="Chat" onClick={() => setTab("chat")} />
+        <NavButton active={tab === "documents"} icon="▤" label="Documents" onClick={() => setTab("documents")} />
+        <div className="flex-1" />
+        <div className="flex items-center gap-2.5 border-t border-line px-2 pt-4">
+          <div className="grid size-8 shrink-0 place-items-center rounded-full bg-[#dce6ff] font-extrabold text-brand">
+            {email ? email[0].toUpperCase() : "U"}
+          </div>
+          <div className="min-w-0 flex-1 truncate text-[13px] max-md:hidden">{email || "Your workspace"}</div>
+          <button className="p-1 text-[#9098a3] hover:text-ink" title="Sign out" aria-label="Sign out" onClick={signOut}>↪</button>
         </div>
       </aside>
 
-      <section className="main">
-        {tab === "chat" ? (
-          <div className="chat-layout">
-            <div className="chat-main">
-              <header className="topbar"><h2>Document chat</h2></header>
-              <div className="conversation">
-                {!messages.length ? (
-                  <div className="empty-chat"><div><h1>What would you like to know?</h1><p>{documents.length ? "Ask about your uploaded documents." : "Upload a PDF, then start asking questions."}</p></div></div>
-                ) : messages.map((message, index) => (
-                  <div className={`message ${message.role}`} key={message.id || index}>
-                    <div className="message-content">
-                      {message.content}
-                      {!!message.citations?.length && (
-                        <div className="citations">{message.citations.map((citation) => <span className="citation-chip" key={citation.number}>[{citation.number}] {citation.originalName}, p. {citation.page}</span>)}</div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-                {asking && <div className="message assistant"><div className="message-content">Searching documents…</div></div>}
-              </div>
-              <form className="composer" onSubmit={ask}>
-                <div className="composer-box"><input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask a question about your documents…" /><button className="send-button" disabled={asking || !question.trim()} aria-label="Send">↑</button></div>
-              </form>
-            </div>
-            <aside className="sources"><h3>Sources</h3>{lastCitations.length ? lastCitations.map((citation) => (
-              <article className="source-card" key={citation.number}><div className="source-meta">Source [{citation.number}] · Page {citation.page}</div><strong>{citation.originalName}</strong><p>{citation.excerpt}</p></article>
-            )) : <p style={{ color: "#9098a3", fontSize: 12 }}>Sources for your answer will appear here.</p>}</aside>
-          </div>
-        ) : (
-          <div className="documents-page">
-            <div className="page-head"><h1>Documents</h1><button className="upload-button" onClick={() => fileInput.current?.click()}>+ Upload PDF</button></div>
-            <input ref={fileInput} type="file" accept=".pdf,application/pdf" multiple hidden onChange={(event) => uploadFiles(event.target.files)} />
-            <div className={`drop-zone ${dragging ? "dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); uploadFiles(event.dataTransfer.files); }}>
-              <div><div className="pdf-icon" style={{ margin: "0 auto 12px" }}>PDF</div><strong>Drop PDF files here</strong><p style={{ color: "#687380", fontSize: 13 }}>or click Upload PDF</p></div>
-            </div>
-            {authError && <div className="error">{authError}</div>}
-            <div className="doc-grid">{documents.map((document) => (
-              <article className="doc-card" key={document.id}>
-                <div className="pdf-icon">PDF</div>
-                <h3 title={document.original_name}>{document.original_name}</h3>
-                <p>{(document.size_bytes / 1024 / 1024).toFixed(2)} MB · Version {document.version}</p>
-                <div className="doc-actions"><button className="delete-button" onClick={() => deleteDocument(document.id)}>Delete permanently</button></div>
-              </article>
-            ))}</div>
-          </div>
-        )}
+      <section className="h-screen min-w-0 overflow-hidden">
+        {/* Both views stay mounted so an in-flight question or upload survives switching tabs. */}
+        <div className={tab === "chat" ? "h-full" : "hidden"}>
+          <ChatView key={token} call={call} hasDocuments={documents.length > 0} historyKey={historyKey} />
+        </div>
+        <div className={tab === "documents" ? "h-full" : "hidden"}>
+          <DocumentsView key={token} call={call} documents={documents} loading={documentsLoading} onChanged={onDocumentsChanged} />
+        </div>
       </section>
     </main>
+  );
+}
+
+function NavButton({ active, icon, label, onClick }: { active: boolean; icon: string; label: string; onClick: () => void }) {
+  return (
+    <button onClick={onClick} aria-current={active ? "page" : undefined}
+      className={`flex h-[42px] items-center justify-center gap-2.5 rounded-lg px-0 text-left font-semibold md:justify-start md:px-3 ${active ? "bg-brand-soft text-brand" : "text-[#596574] hover:bg-paper"}`}>
+      <b aria-hidden="true">{icon}</b>
+      <span className="max-md:hidden">{label}</span>
+    </button>
   );
 }
