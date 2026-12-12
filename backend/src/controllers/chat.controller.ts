@@ -3,7 +3,7 @@ import type { Response } from "express";
 import { db } from "../db";
 import type { AuthRequest } from "../auth";
 import {
-  ABSTAIN, answerWithOpenAi, cosine, embeddingModel, embedTexts, termCoverage, verifyCitations, type Source
+  ABSTAIN, answerWithModel, cosine, provider, embeddingModel, embedTexts, termCoverage, verifyCitations, type Source
 } from "../rag";
 
 const TOP_K = 6;
@@ -49,7 +49,7 @@ export async function chat(req: AuthRequest, res: Response) {
     return res.json({ answer, citations: [] });
   }
 
-  const useOpenAi = Boolean(process.env.OPENAI_API_KEY);
+  const useModel = Boolean(provider());
   const minScore = Number(process.env.RAG_MIN_SCORE ?? 0.3);
   const minCoverage = Number(process.env.RAG_MIN_COVERAGE ?? 0.5);
   const [queryEmbedding] = await embedTexts([question]);
@@ -59,8 +59,8 @@ export async function chat(req: AuthRequest, res: Response) {
       const text = String(row.text);
       const similarity = cosine(queryEmbedding, JSON.parse(String(row.embedding)) as number[]);
       // Local hashed vectors shrink with chunk length, so local mode gates on question-term coverage instead.
-      const coverage = useOpenAi ? 1 : termCoverage(question, text);
-      const relevant = useOpenAi ? similarity >= minScore : coverage >= minCoverage;
+      const coverage = useModel ? 1 : termCoverage(question, text);
+      const relevant = useModel ? similarity >= minScore : coverage >= minCoverage;
       return { row, text, relevant, rank: coverage + similarity };
     })
     .filter((hit) => hit.relevant)
@@ -78,8 +78,8 @@ export async function chat(req: AuthRequest, res: Response) {
 
   let answer = ABSTAIN;
   let used: Source[] = [];
-  if (sources.length && useOpenAi) {
-    ({ answer, used } = verifyCitations(await answerWithOpenAi(question, sources), sources));
+  if (sources.length && useModel) {
+    ({ answer, used } = verifyCitations(await answerWithModel(question, sources), sources));
   } else if (sources.length) {
     const top = sources[0];
     used = [top];

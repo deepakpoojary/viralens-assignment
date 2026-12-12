@@ -12,6 +12,7 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "viralens-test-"));
 process.env.DATA_DIR = dataDir;
 process.env.JWT_SECRET = crypto.randomBytes(48).toString("hex");
 delete process.env.OPENAI_API_KEY;
+delete process.env.GEMINI_API_KEY;
 
 let server: Server;
 let base = "";

@@ -64,6 +64,13 @@ test("verifyCitations accepts a citation placed after the full stop", () => {
   assert.equal(verifyCitations("The notice period is 90 days. [1]", [source(1)]).used.length, 1);
 });
 
+test("verifyCitations allows an uncited lead-in line before a cited list, but not an uncited list item", () => {
+  const sources = [source(1), source(2)];
+  const list = "The leave entitlements per year are as follows:\n- Annual leave: 18 days [2].\n- Sick leave: 12 days [2].";
+  assert.equal(verifyCitations(list, sources).answer, list);
+  assert.equal(verifyCitations(`${list}\n- Parental leave: 90 days.`, sources).answer, ABSTAIN);
+});
+
 test("verifyCitations abstains on uncited claims, unknown sources, or model abstention", () => {
   assert.equal(verifyCitations("The notice period is 90 days.", [source(1)]).answer, ABSTAIN);
   assert.equal(verifyCitations("The notice period is 90 days [3].", [source(1)]).answer, ABSTAIN);

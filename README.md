@@ -15,7 +15,7 @@ Open http://localhost:3000. The API runs on http://127.0.0.1:4000 and the web ap
 
 On first run, `npm run dev` creates `.env` from `.env.example` with a randomly generated `JWT_SECRET`. The API refuses to start with a missing, short or placeholder secret.
 
-Optional: set `OPENAI_API_KEY` in `.env` for OpenAI embeddings and written answers. Without it, everything runs locally and no document data leaves the machine.
+Optional: set `OPENAI_API_KEY` or `GEMINI_API_KEY` in `.env` for hosted embeddings and written, cited answers (Gemini is called through its OpenAI-compatible endpoint). After switching provider, re-upload documents: embeddings from different models are never compared. Without a key, everything runs locally and no document data leaves the machine.
 
 ```bash
 npm test     # unit tests + end-to-end API test on a temporary database
