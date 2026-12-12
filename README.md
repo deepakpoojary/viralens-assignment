@@ -2,6 +2,12 @@
 
 Private, account-based chat for your PDFs. Upload documents, ask questions in plain language, and get answers that cite the exact document, version, page and passage, or an explicit "I don't have enough information" when your documents don't support an answer.
 
+## Demo video
+
+[![ViraLens demo video](https://img.youtube.com/vi/bzOyyXKh3Ws/hqdefault.jpg)](https://youtu.be/bzOyyXKh3Ws)
+
+▶ **[Watch the demo on YouTube](https://youtu.be/bzOyyXKh3Ws)**: a short demo, then the one decision I'd defend hardest.
+
 ## Run it
 
 Requirements: Node.js 20.19+ (or 22.12+).
