@@ -4,6 +4,8 @@
   "version": "1.0.0",
   "workspaces": ["frontend"],
   "scripts": {
+    "predev": "tsx scripts/ensure-env.ts",
+    "prestart": "tsx scripts/ensure-env.ts",
     "dev": "concurrently -k -n api,web -c blue,magenta \"npm run dev:api\" \"npm run dev:web\"",
     "dev:api": "tsx watch backend/src/index.ts",
     "dev:web": "npm --workspace frontend run dev",
